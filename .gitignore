@@ -1,0 +1,5 @@
+.DS_Store
+node_modules/
+# 自分の環境だけの設定（Vault の場所など）。git に入れない
+deploy.local
+*.local

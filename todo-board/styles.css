@@ -1,0 +1,521 @@
+/* TODO Board */
+
+.tdb-root {
+  --tdb-col-width: 280px;
+  --tdb-title-lines: 2;
+  --tdb-font-size: 13px;
+  --tdb-peek-width: 560px;
+  --tdb-card-pad: 10px;
+  --tdb-card-gap: 8px;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 320px;
+  font-size: var(--tdb-font-size);
+  outline: none;
+}
+.tdb-root[data-density='compact'] { --tdb-card-pad: 6px; --tdb-card-gap: 5px; }
+.tdb-root[data-density='roomy']   { --tdb-card-pad: 14px; --tdb-card-gap: 12px; }
+
+/* ---------- 色 ---------- */
+.tdb-root [data-color] { --tdb-c: var(--text-muted); --tdb-c-rgb: 128, 128, 128; }
+.tdb-root [data-color='red']    { --tdb-c: var(--color-red);    --tdb-c-rgb: var(--color-red-rgb); }
+.tdb-root [data-color='orange'] { --tdb-c: var(--color-orange); --tdb-c-rgb: var(--color-orange-rgb); }
+.tdb-root [data-color='yellow'] { --tdb-c: var(--color-yellow); --tdb-c-rgb: var(--color-yellow-rgb); }
+.tdb-root [data-color='green']  { --tdb-c: var(--color-green);  --tdb-c-rgb: var(--color-green-rgb); }
+.tdb-root [data-color='cyan']   { --tdb-c: var(--color-cyan);   --tdb-c-rgb: var(--color-cyan-rgb); }
+.tdb-root [data-color='blue']   { --tdb-c: var(--color-blue);   --tdb-c-rgb: var(--color-blue-rgb); }
+.tdb-root [data-color='purple'] { --tdb-c: var(--color-purple); --tdb-c-rgb: var(--color-purple-rgb); }
+.tdb-root [data-color='pink']   { --tdb-c: var(--color-pink);   --tdb-c-rgb: var(--color-pink-rgb); }
+.tdb-root [data-color='gray']   { --tdb-c: var(--text-muted);   --tdb-c-rgb: 128, 128, 128; }
+.tdb-root [data-color='faint']  { --tdb-c: var(--text-faint);   --tdb-c-rgb: 128, 128, 128; }
+
+/* ---------- 選択中のバー（ボードの上に浮かせる。出てもカードの位置は動かない） ---------- */
+.tdb-toolbar {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: calc(100% - 32px);
+  padding: 6px 10px 6px 14px;
+  border-radius: 12px;
+  background-color: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+  transition: opacity 0.12s;
+}
+/* カードをつかんでいる間は消す（落とし先のじゃまをしない） */
+.tdb-root.is-dragging .tdb-toolbar,
+.tdb-root.is-lassoing .tdb-toolbar { opacity: 0; pointer-events: none; }
+.tdb-toolbar.is-empty { display: none; }
+.tdb-count { font-weight: var(--font-semibold); color: var(--text-accent); margin-inline-end: 6px; }
+.tdb-sep { color: var(--text-muted); font-size: var(--font-smaller); }
+.tdb-toolbar button {
+  height: 26px;
+  padding: 0 10px;
+  font-size: var(--font-smaller);
+  cursor: pointer;
+}
+.tdb-move-btn {
+  color: var(--tdb-c);
+  background-color: rgba(var(--tdb-c-rgb), 0.14);
+  box-shadow: none;
+  border: 1px solid rgba(var(--tdb-c-rgb), 0.35);
+}
+.tdb-move-btn:hover { background-color: rgba(var(--tdb-c-rgb), 0.28); }
+.tdb-archive-btn { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: 8px; }
+.tdb-btn-icon { display: inline-flex; }
+.tdb-btn-icon svg { width: 14px; height: 14px; }
+.tdb-clear-btn { margin-inline-start: 8px; }
+
+/* ---------- ボード ---------- */
+.tdb-board {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  padding: 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 縦に積める「列の入れ物」 */
+.tdb-stack {
+  position: relative;
+  flex: 0 0 var(--tdb-col-width);
+  width: var(--tdb-col-width);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+/* 積みの右端をつかんで幅を変える */
+.tdb-stack-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -9px;
+  width: 8px;
+  cursor: col-resize;
+  border-radius: 4px;
+  z-index: 3;
+}
+.tdb-stack-resize:hover,
+.tdb-stack.is-resizing .tdb-stack-resize { background-color: var(--interactive-accent); opacity: 0.45; }
+.tdb-root.is-col-dragging .tdb-stack-resize { display: none; }
+/* 列と列のすき間（最後の列の右には付けない。付けると余計な横スクロールが出る） */
+.tdb-stack + .tdb-stack { margin-inline-start: 12px; }
+/* 右端の空き地。ふだんは幅 0 まで縮む。列をドラッグしている間だけ落とし先として場所を取る */
+.tdb-board-end {
+  flex: 1 1 0;
+  min-width: 0;
+  border-radius: var(--radius-m);
+}
+.tdb-root.is-col-dragging .tdb-board-end { flex: 1 0 72px; min-width: 72px; margin-inline-start: 12px; }
+
+.tdb-column {
+  position: relative;
+  flex: 0 1 auto;
+  min-height: 84px;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-m);
+  background-color: var(--background-secondary);
+  border-top: 3px solid var(--tdb-c);
+}
+/* 列は入れ物の高さいっぱいまで伸ばす。縦に積んだときは高さを等分する */
+.tdb-stack > .tdb-column { flex: 1 1 0; }
+.tdb-column.is-drop-target {
+  background-color: rgba(var(--tdb-c-rgb), 0.12);
+  outline: 2px dashed var(--tdb-c);
+  outline-offset: -2px;
+}
+
+.tdb-column-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 8px 6px 6px;
+  cursor: grab;
+}
+.tdb-column-header:active { cursor: grabbing; }
+.tdb-column-grip { display: inline-flex; color: var(--text-faint); opacity: 0; transition: opacity 0.1s; }
+.tdb-column-grip svg { width: 14px; height: 14px; }
+.tdb-column:hover .tdb-column-grip { opacity: 1; }
+.tdb-column-title { font-weight: var(--font-semibold); color: var(--text-normal); }
+.tdb-column-count { color: var(--text-faint); font-size: var(--font-smaller); }
+.tdb-column-actions { margin-inline-start: auto; display: flex; gap: 2px; opacity: 0; transition: opacity 0.1s; }
+.tdb-column:hover .tdb-column-actions { opacity: 1; }
+.tdb-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.tdb-icon-btn:hover { background-color: var(--background-modifier-hover); color: var(--text-normal); }
+.tdb-icon-btn svg { width: 15px; height: 15px; }
+
+.tdb-column-body {
+  flex: 1 1 auto;
+  min-height: 36px;
+  overflow-y: auto;
+  padding: 2px 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--tdb-card-gap);
+}
+
+/* ---------- 列のドラッグ ---------- */
+.tdb-column.is-col-source { opacity: 0.4; }
+.tdb-root.is-col-dragging .tdb-card { pointer-events: none; }
+
+/* 落とし先の目印：横（新しい列として入る） */
+.tdb-stack[data-drop='before']::before,
+.tdb-stack[data-drop='after']::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  border-radius: 2px;
+  background-color: var(--interactive-accent);
+  z-index: 2;
+}
+.tdb-stack[data-drop='before']::before { left: -8px; }
+.tdb-stack:first-child[data-drop='before']::before { left: -6px; }
+.tdb-stack[data-drop='after']::after { right: -8px; }
+/* 落とし先の目印：縦（上か下に積む） */
+.tdb-column[data-drop='above']::before,
+.tdb-column[data-drop='below']::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 4px;
+  border-radius: 2px;
+  background-color: var(--interactive-accent);
+  z-index: 2;
+}
+.tdb-column[data-drop='above']::before { top: -9px; }
+.tdb-column[data-drop='below']::after { bottom: -7px; }
+.tdb-board-end[data-drop='here'] {
+  outline: 2px dashed var(--interactive-accent);
+  outline-offset: -2px;
+  background-color: color-mix(in srgb, var(--interactive-accent) 8%, transparent);
+}
+
+/* ---------- カード ---------- */
+.tdb-card {
+  position: relative;
+  flex: 0 0 auto;
+  padding: var(--tdb-card-pad);
+  padding-inline-start: calc(var(--tdb-card-pad) + 2px);
+  border-radius: var(--radius-s);
+  background-color: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-inline-start: 3px solid var(--tdb-c);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  cursor: pointer;
+}
+.tdb-card:hover { border-color: var(--background-modifier-border-hover); border-inline-start-color: var(--tdb-c); }
+.tdb-card.is-peeked { box-shadow: 0 0 0 2px rgba(var(--tdb-c-rgb), 0.45); }
+.tdb-card.is-selected {
+  background-color: color-mix(in srgb, var(--interactive-accent) 12%, var(--background-primary));
+  border-color: var(--interactive-accent);
+  border-inline-start-color: var(--interactive-accent);
+  box-shadow: 0 0 0 1px var(--interactive-accent);
+}
+.tdb-root.is-dragging .tdb-card.is-selected { opacity: 0.45; }
+
+.tdb-card-title {
+  font-weight: var(--font-medium);
+  color: var(--text-normal);
+  line-height: 1.4;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--tdb-title-lines);
+  word-break: break-word;
+  padding-inline-end: 18px;
+}
+
+.tdb-card-check {
+  position: absolute;
+  top: 6px;
+  inset-inline-end: 6px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid var(--text-faint);
+  background-color: var(--background-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+.tdb-card-check svg { width: 12px; height: 12px; color: transparent; }
+.tdb-card:hover .tdb-card-check,
+.tdb-root.has-selection .tdb-card-check { opacity: 1; }
+.tdb-card.is-selected .tdb-card-check {
+  opacity: 1;
+  background-color: var(--interactive-accent);
+  border-color: var(--interactive-accent);
+}
+.tdb-card.is-selected .tdb-card-check svg { color: var(--text-on-accent); }
+
+.tdb-card-props {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  font-size: 0.9em;
+}
+.tdb-card-prop { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; max-width: 100%; }
+.tdb-card-label { color: var(--text-faint); font-size: 0.9em; }
+.tdb-card-empty { color: var(--text-faint); }
+
+.tdb-pill {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0 8px;
+  border-radius: 999px;
+  line-height: 1.6;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--tdb-c);
+  background-color: rgba(var(--tdb-c-rgb), 0.16);
+}
+.tdb-date { display: inline-flex; align-items: center; gap: 3px; color: var(--text-muted); white-space: nowrap; }
+.tdb-date-icon { display: inline-flex; }
+.tdb-date-icon svg { width: 12px; height: 12px; }
+.tdb-date.is-past  { color: var(--color-red); }
+.tdb-date.is-today { color: var(--color-orange); font-weight: var(--font-semibold); }
+.tdb-card[data-color='faint'] .tdb-date.is-past,
+.tdb-card[data-color='green'] .tdb-date.is-past { color: var(--text-muted); }
+.tdb-text { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.tdb-link { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+
+.tdb-more {
+  flex: 0 0 auto;
+  width: 100%;
+  font-size: var(--font-smaller);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+/* ---------- 下に横長で置く列 ---------- */
+.tdb-dock {
+  position: relative;
+  flex: 0 0 auto;
+  padding: 0 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.tdb-dock.is-empty { padding-bottom: 0; }
+.tdb-dock-hint {
+  display: none;
+  padding: 10px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: var(--font-smaller);
+  border: 2px dashed var(--background-modifier-border);
+  border-radius: var(--radius-m);
+}
+.tdb-root.is-col-dragging .tdb-dock.is-empty { padding-bottom: 12px; }
+.tdb-root.is-col-dragging .tdb-dock.is-empty .tdb-dock-hint { display: block; }
+.tdb-dock[data-drop='here'] .tdb-dock-hint,
+.tdb-dock[data-drop='here'] {
+  border-color: var(--interactive-accent);
+  color: var(--text-accent);
+}
+.tdb-dock-column { flex: 0 0 auto; width: 100%; min-height: 0; }
+.tdb-dock-column .tdb-column-header { padding-bottom: 2px; }
+.tdb-dock-column .tdb-column-body {
+  flex-direction: row;
+  align-items: flex-start;
+  overflow-x: auto;
+  overflow-y: hidden;
+  min-height: 44px;
+  padding: 4px 8px 8px;
+}
+.tdb-dock-column .tdb-card {
+  flex: 0 0 calc(var(--tdb-col-width) - 60px);
+  width: calc(var(--tdb-col-width) - 60px);
+}
+.tdb-dock-column .tdb-more {
+  flex: 0 0 auto;
+  width: auto;
+  align-self: center;
+  white-space: nowrap;
+}
+
+/* ---------- サイドピーク（自作パネル） ---------- */
+.tdb-peek-panel {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  width: min(var(--tdb-peek-width), calc(100% - 60px));
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--background-primary);
+  border-inline-start: 1px solid var(--background-modifier-border);
+  box-shadow: -10px 0 30px rgba(0, 0, 0, 0.16);
+  transform: translateX(104%);
+  transition: transform 0.18s ease-out;
+  font-size: var(--font-text-size);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.tdb-peek-panel.is-open { transform: translateX(0); }
+.tdb-peek-panel.is-resizing { transition: none; }
+
+.tdb-peek-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  width: 7px;
+  cursor: col-resize;
+  z-index: 2;
+}
+.tdb-peek-resize:hover,
+.tdb-peek-panel.is-resizing .tdb-peek-resize { background-color: var(--interactive-accent); opacity: 0.5; }
+
+.tdb-peek-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px 6px 16px;
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.tdb-peek-header input.tdb-peek-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  font-size: var(--font-ui-medium);
+  font-weight: var(--font-semibold);
+  color: var(--text-normal);
+  background: transparent;
+  border: 1px solid transparent;
+  box-shadow: none;
+  border-radius: var(--radius-s);
+  text-overflow: ellipsis;
+}
+.tdb-peek-header input.tdb-peek-title:hover { border-color: var(--background-modifier-border); }
+.tdb-peek-header input.tdb-peek-title:focus {
+  border-color: var(--interactive-accent);
+  background-color: var(--background-primary);
+  box-shadow: none;
+}
+.tdb-peek-body { flex: 1 1 auto; min-height: 0; display: flex; position: relative; }
+.tdb-peek-body > .workspace-split { flex: 1 1 auto; width: 100%; height: 100%; min-width: 0; }
+.tdb-peek-body .workspace-tabs { width: 100%; height: 100%; }
+.tdb-peek-body .workspace-tab-header-container { display: none; }
+.tdb-peek-body .workspace-leaf { width: 100%; height: 100%; }
+.tdb-peek-body .view-header { display: none; }
+.tdb-peek-body .workspace-leaf-resize-handle { display: none; }
+
+/* ---------- 範囲選択の枠・ドラッグ中の表示（body 直下に出る） ---------- */
+.tdb-lasso {
+  position: fixed;
+  z-index: var(--layer-popover, 30);
+  pointer-events: none;
+  border: 1px solid var(--interactive-accent);
+  background-color: color-mix(in srgb, var(--interactive-accent) 14%, transparent);
+  border-radius: 2px;
+}
+.tdb-drag-ghost {
+  position: fixed;
+  top: -1000px;
+  left: -1000px;
+  padding: 6px 12px;
+  border-radius: var(--radius-s);
+  background-color: var(--interactive-accent);
+  color: var(--text-on-accent);
+  font-size: var(--font-smaller);
+  font-weight: var(--font-semibold);
+}
+
+/* ---------- カードの落とし先を示す線（高さ 0 で、カードの位置を動かさない） ---------- */
+.tdb-insert-line {
+  position: relative;
+  flex: 0 0 0;
+  height: 0;
+  margin: calc(var(--tdb-card-gap) / -2) 0;
+  pointer-events: none;
+}
+.tdb-insert-line::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -2px;
+  height: 4px;
+  border-radius: 2px;
+  background-color: var(--interactive-accent);
+}
+.tdb-dock-column .tdb-insert-line {
+  width: 0;
+  height: auto;
+  align-self: stretch;
+  margin: 0 calc(var(--tdb-card-gap) / -2);
+}
+.tdb-dock-column .tdb-insert-line::after {
+  left: -2px;
+  right: auto;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  height: auto;
+}
+
+/* インラインタイトルがあるときは、パネル側のタイトル欄を隠す（ボタンは右に寄せたまま） */
+.tdb-peek-header input.tdb-peek-title.is-hidden { visibility: hidden; pointer-events: none; }
+
+/* ---------- 列の一番下の「+ 新規」 ---------- */
+.tdb-add-row {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 8px 8px;
+  height: 28px;
+  padding: 0 8px;
+  justify-content: flex-start;
+  background: transparent;
+  box-shadow: none;
+  border: none;
+  color: var(--text-faint);
+  font-size: var(--font-smaller);
+  cursor: pointer;
+}
+.tdb-add-row:hover { background-color: var(--background-modifier-hover); color: var(--text-normal); }
+.tdb-column-body { padding-bottom: 6px; }

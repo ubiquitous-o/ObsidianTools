@@ -1,0 +1,9 @@
+{
+  "id": "todo-board",
+  "name": "TODO Board",
+  "version": "0.6.0",
+  "minAppVersion": "1.10.0",
+  "description": "Base 用の自作看板ビュー。複数選択、まとめて移動、アーカイブ、カードの大きさ調整。",
+  "author": "ubiquitous-o",
+  "isDesktopOnly": true
+}
