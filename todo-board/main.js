@@ -90,11 +90,23 @@ function parsePropId(id) {
   return { type: head, name: id.slice(i + 1) };
 }
 
-/** Vault の中のフォルダとして安全なパスか（.. や絶対パスは Vault の外を指せるので通さない） */
-function isSafeVaultPath(p) {
-  const s = String(p || '');
-  if (!s || s.startsWith('/') || s.startsWith('\\') || /^[a-zA-Z]:/.test(s)) return false;
-  return !s.split(/[\\/]/).some((seg) => seg === '..' || seg === '.');
+/** Vault の中のフォルダとして安全なパスなら、正規化したパスを返す。だめなら '' を返す。
+ *  必ず「正規化してから検査」する（検査した文字列と実際に使う文字列を同じにするため）。 */
+function safeVaultFolder(p) {
+  const raw = String(p == null ? '' : p);
+  // 制御文字は通さない
+  if (/[\u0000-\u001f\u007f]/.test(raw)) return '';
+  const s = normalizePath(raw.trim());
+  if (!s || s === '/') return '';
+  // 絶対パス・ドライブ・UNC は通さない
+  if (s.startsWith('/') || s.startsWith('\\') || /^[a-zA-Z]:/.test(s) || s.includes('\\')) return '';
+  for (const seg of s.split('/')) {
+    // 空、点と空白だけ（"..", ".", " .. ", "..." など）、前後に空白のある区切りは通さない
+    if (!seg || seg !== seg.trim() || /^[.\s]+$/.test(seg)) return '';
+    // ファイル名に使えない文字は通さない
+    if (/[:*?"<>|]/.test(seg)) return '';
+  }
+  return s;
 }
 
 function splitList(s) {
@@ -150,9 +162,7 @@ class TodoBoardView extends BasesView {
 
   /** アーカイブ先フォルダ。設定値が Vault の外を指しうる形なら '' を返す */
   archiveFolder() {
-    const raw = String(this.opt('archiveFolder') || '').trim();
-    if (!isSafeVaultPath(raw)) return '';
-    return normalizePath(raw);
+    return safeVaultFolder(this.opt('archiveFolder'));
   }
 
   groupPropId() {
@@ -1105,9 +1115,15 @@ class TodoBoardView extends BasesView {
         if (any && any.file.parent) folder = any.file.parent.path;
       }
       if (!folder) folder = this.app.fileManager.getNewFileParent('').path;
-      if (folder !== '/' && !isSafeVaultPath(folder)) throw new Error('unsafe new item folder: ' + folder);
-      folder = normalizePath(folder);
-      const prefix = folder && folder !== '/' ? folder + '/' : '';
+      // Vault の一番上（'/' や ''）はそのまま。それ以外は正規化して検査した値だけを使う
+      const rawFolder = String(folder == null ? '' : folder).trim();
+      if (rawFolder === '' || rawFolder === '/') {
+        folder = '/';
+      } else {
+        folder = safeVaultFolder(rawFolder);
+        if (!folder) throw new Error('unsafe new item folder');
+      }
+      const prefix = folder !== '/' ? folder + '/' : '';
       if (prefix && !vault.getAbstractFileByPath(folder)) await vault.createFolder(folder);
 
       let base = '無題';
