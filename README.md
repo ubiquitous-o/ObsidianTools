@@ -1,4 +1,4 @@
-# Obsidian-Tools
+# ObsidianTools
 
 自作の Obsidian プラグイン置き場。ビルド不要（素の JavaScript）。
 

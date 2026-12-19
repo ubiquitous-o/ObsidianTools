@@ -90,6 +90,13 @@ function parsePropId(id) {
   return { type: head, name: id.slice(i + 1) };
 }
 
+/** Vault の中のフォルダとして安全なパスか（.. や絶対パスは Vault の外を指せるので通さない） */
+function isSafeVaultPath(p) {
+  const s = String(p || '');
+  if (!s || s.startsWith('/') || s.startsWith('\\') || /^[a-zA-Z]:/.test(s)) return false;
+  return !s.split(/[\\/]/).some((seg) => seg === '..' || seg === '.');
+}
+
 function splitList(s) {
   return String(s || '')
     .split(/[,、]/)
@@ -139,6 +146,13 @@ class TodoBoardView extends BasesView {
     } catch (e) {
       console.error('[todo-board] config.set failed', key, e);
     }
+  }
+
+  /** アーカイブ先フォルダ。設定値が Vault の外を指しうる形なら '' を返す */
+  archiveFolder() {
+    const raw = String(this.opt('archiveFolder') || '').trim();
+    if (!isSafeVaultPath(raw)) return '';
+    return normalizePath(raw);
   }
 
   groupPropId() {
@@ -306,8 +320,9 @@ class TodoBoardView extends BasesView {
     } catch (e) {
       arr = [];
     }
-    const arch = normalizePath(String(this.opt('archiveFolder'))) + '/';
-    this.cardOrder = (Array.isArray(arr) ? arr.map(String) : []).filter((p) => !p.startsWith(arch));
+    const archDir = this.archiveFolder();
+    const arch = archDir ? archDir + '/' : null;
+    this.cardOrder = (Array.isArray(arr) ? arr.map(String) : []).filter((p) => !(arch && p.startsWith(arch)));
     return this.cardOrder;
   }
 
@@ -417,8 +432,8 @@ class TodoBoardView extends BasesView {
     let entries = (data && data.data) || [];
     // アーカイブ先フォルダにあるものは、フィルタがなくてもボードに出さない
     if (this.opt('hideArchived') !== false) {
-      const arch = normalizePath(String(this.opt('archiveFolder')));
-      entries = entries.filter((e) => !(e.file.parent && e.file.parent.path === arch));
+      const arch = this.archiveFolder();
+      if (arch) entries = entries.filter((e) => !(e.file.parent && e.file.parent.path === arch));
     }
     this.entries = entries;
 
@@ -1011,7 +1026,11 @@ class TodoBoardView extends BasesView {
   async archiveSelected() {
     const files = this.selectedFiles();
     if (!files.length) return;
-    const folder = normalizePath(String(this.opt('archiveFolder')));
+    const folder = this.archiveFolder();
+    if (!folder) {
+      new Notice('アーカイブ先フォルダの指定が正しくない（Vault の中のフォルダを指定する）。');
+      return;
+    }
     const status = String(this.opt('archiveStatus') || '');
     const { type, name } = parsePropId(this.groupPropId());
     try {
@@ -1086,6 +1105,7 @@ class TodoBoardView extends BasesView {
         if (any && any.file.parent) folder = any.file.parent.path;
       }
       if (!folder) folder = this.app.fileManager.getNewFileParent('').path;
+      if (folder !== '/' && !isSafeVaultPath(folder)) throw new Error('unsafe new item folder: ' + folder);
       folder = normalizePath(folder);
       const prefix = folder && folder !== '/' ? folder + '/' : '';
       if (prefix && !vault.getAbstractFileByPath(folder)) await vault.createFolder(folder);
