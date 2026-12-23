@@ -519,3 +519,75 @@
 }
 .tdb-add-row:hover { background-color: var(--background-modifier-hover); color: var(--text-normal); }
 .tdb-column-body { padding-bottom: 6px; }
+
+/* ---------- カード上の日付をクリックして変える ---------- */
+.tdb-date.is-editable { cursor: pointer; border-radius: 4px; padding: 0 3px; margin: 0 -3px; }
+.tdb-date.is-editable:hover { background-color: var(--background-modifier-hover); }
+/* 日付が空のカード：乗せたときだけ右下に出る（カードの大きさは変えない） */
+.tdb-date-add {
+  position: absolute;
+  inset-inline-end: 6px;
+  bottom: 6px;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--text-faint);
+  background-color: var(--background-primary);
+  opacity: 0;
+  transition: opacity 0.1s;
+  cursor: pointer;
+}
+.tdb-date-add svg { width: 14px; height: 14px; }
+.tdb-card:hover .tdb-date-add { opacity: 1; }
+.tdb-date-add:hover { color: var(--text-normal); background-color: var(--background-modifier-hover); }
+.tdb-root.has-selection .tdb-date-add,
+.tdb-root.is-dragging .tdb-date-add { display: none; }
+/* ---------- 自作の小さいカレンダー（body 直下に出る） ---------- */
+.tdb-cal {
+  position: fixed;
+  z-index: var(--layer-menu, 65);
+  width: 252px;
+  padding: 8px;
+  border-radius: var(--radius-m);
+  background-color: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
+  font-size: var(--font-ui-small);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.tdb-cal-head { display: flex; align-items: center; gap: 4px; margin-bottom: 4px; }
+.tdb-cal-title { flex: 1 1 auto; text-align: center; font-weight: var(--font-semibold); color: var(--text-normal); }
+.tdb-cal .tdb-icon-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; padding: 0;
+  background: transparent; box-shadow: none; border: none;
+  color: var(--text-muted); cursor: pointer; border-radius: var(--radius-s);
+}
+.tdb-cal .tdb-icon-btn:hover { background-color: var(--background-modifier-hover); color: var(--text-normal); }
+.tdb-cal .tdb-icon-btn svg { width: 16px; height: 16px; }
+.tdb-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.tdb-cal-dow { text-align: center; font-size: var(--font-smallest); color: var(--text-faint); padding: 2px 0 4px; }
+.tdb-cal button.tdb-cal-day {
+  height: 30px; width: 100%; padding: 0;
+  background: transparent; box-shadow: none; border: 1px solid transparent;
+  border-radius: 50%; color: var(--text-normal); font-size: var(--font-ui-small); cursor: pointer;
+}
+.tdb-cal button.tdb-cal-day:hover { background-color: var(--background-modifier-hover); }
+.tdb-cal button.tdb-cal-day.is-other { color: var(--text-faint); opacity: 0.6; }
+.tdb-cal .is-sun { color: var(--color-red); }
+.tdb-cal .is-sat { color: var(--color-blue); }
+.tdb-cal button.tdb-cal-day.is-today { border-color: var(--interactive-accent); }
+.tdb-cal button.tdb-cal-day.is-selected,
+.tdb-cal button.tdb-cal-day.is-selected:hover {
+  background-color: var(--interactive-accent) !important;
+  color: var(--text-on-accent) !important;
+  border-color: var(--interactive-accent) !important;
+  opacity: 1;
+  font-weight: var(--font-semibold);
+}
+.tdb-cal-foot { display: flex; justify-content: space-between; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--background-modifier-border); }
+.tdb-cal-foot button { height: 26px; padding: 0 10px; font-size: var(--font-smaller); cursor: pointer; }

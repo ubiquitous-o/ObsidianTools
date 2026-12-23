@@ -73,6 +73,20 @@ function valueToStrings(v) {
   }
 }
 
+/** いろいろな形の値から 'YYYY-MM-DD' を取り出す（取れなければ ''） */
+function extractYmd(v) {
+  if (v == null) return '';
+  if (v instanceof Date && !isNaN(v)) {
+    return `${v.getFullYear()}-${String(v.getMonth() + 1).padStart(2, '0')}-${String(v.getDate()).padStart(2, '0')}`;
+  }
+  const m = String(v).match(/(\d{4})[-/.年](\d{1,2})[-/.月](\d{1,2})/);
+  if (!m) return '';
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return '';
+  return `${m[1]}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
 function looksLikeDate(s) {
   return /^\d{4}-\d{2}-\d{2}/.test(s);
 }
@@ -464,6 +478,7 @@ class TodoBoardView extends BasesView {
       if (!cols.has(k)) cols.set(k, { key: k, label: k, entries: [] });
     }
     this.columns = cols;
+    this.dateKinds = null;
     this.applyOrder();
 
     const alive = new Set(entries.map((e) => e.file.path));
@@ -738,6 +753,15 @@ class TodoBoardView extends BasesView {
       }
       if (isHtmlValue(v)) continue; // 旧看板用の色付きラベル数式は使わない
       const strs = valueToStrings(v);
+      if (!strs.length && this.dateKind(pid)) {
+        // 日付が空のカード：カードに乗せたときだけ出る「期日を入れる」ボタン
+        if (!card.querySelector('.tdb-date-add')) {
+          const add = card.createDiv({ cls: 'tdb-date-add', attr: { 'aria-label': this.propLabel(pid) + ' を入れる' } });
+          setIcon(add, 'lucide-calendar-plus');
+          this.bindDateEdit(add, entry.file, pid, '');
+        }
+        if (!showEmpty) continue;
+      }
       if (!strs.length && !showEmpty) continue;
       const row = propsEl.createDiv({ cls: 'tdb-card-prop' });
       if (showLabels) {
@@ -763,6 +787,7 @@ class TodoBoardView extends BasesView {
           const today = window.moment ? window.moment().format('YYYY-MM-DD') : '';
           if (today && day < today) d.addClass('is-past');
           else if (today && day === today) d.addClass('is-today');
+          this.bindDateEdit(d, entry.file, pid, s);
         } else if (/^https?:\/\//.test(s)) {
           const a = row.createEl('a', { cls: 'tdb-link', text: s.replace(/^https?:\/\//, ''), href: s });
           a.addEventListener('click', (ev) => ev.stopPropagation());
@@ -842,6 +867,203 @@ class TodoBoardView extends BasesView {
       this.rootEl.querySelectorAll('.is-drop-target').forEach((e) => e.removeClass('is-drop-target'));
     });
     return card;
+  }
+
+  // ------------------------------------------------------------ date editing on cards
+  propLabel(pid) {
+    try {
+      return this.config.getDisplayName(pid) || parsePropId(pid).name;
+    } catch (e) {
+      return parsePropId(pid).name;
+    }
+  }
+
+  /** そのプロパティが日付なら 'date' か 'datetime'、違えば null */
+  dateKind(pid) {
+    const { type, name } = parsePropId(pid);
+    if (type !== 'note') return null;
+    if (!this.dateKinds) this.dateKinds = new Map();
+    if (this.dateKinds.has(pid)) return this.dateKinds.get(pid);
+    let kind = null;
+    try {
+      const w = this.app.metadataTypeManager.getAssignedWidget(name);
+      if (w === 'date' || w === 'datetime') kind = w;
+    } catch (e) {
+      /* 種類を読めなくても、下の「値を見て判断」で拾う */
+    }
+    if (!kind) {
+      // 種類が未登録でも、どれかのカードに日付の形の値が入っていれば日付とみなす
+      for (const e of this.entries || []) {
+        let strs = [];
+        try {
+          strs = valueToStrings(e.getValue(pid));
+        } catch (err) {
+          strs = [];
+        }
+        if (strs.length && looksLikeDate(strs[0])) {
+          kind = strs[0].length > 10 && !/T00:00(:00)?$/.test(strs[0]) ? 'datetime' : 'date';
+          break;
+        }
+      }
+    }
+    this.dateKinds.set(pid, kind);
+    return kind;
+  }
+
+  /** el をクリックしたら小さいカレンダーを出して、選んだ日付をプロパティに書く */
+  bindDateEdit(el, file, pid, current) {
+    const { type, name } = parsePropId(pid);
+    if (type !== 'note') return;
+    el.addClass('is-editable');
+    el.addEventListener('mousedown', (ev) => ev.stopPropagation());
+    el.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (this.selected.size) return; // 選択中はカードの選択操作を優先
+      this.openDatePicker(el, file, name, current);
+    });
+  }
+
+  /** 自作の小さいカレンダーを anchor のそばに出して、選んだ日付をプロパティ name に書く */
+  openDatePicker(anchor, file, name, current) {
+    const curStr = current == null ? '' : String(current);
+    const selected = extractYmd(current);
+    // 時刻付きの値（2027-01-05T10:00:00）だったときは、時刻の部分を残す
+    const timeMatch = curStr.match(/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(?::\d{2})?)/);
+    const timePart = timeMatch ? timeMatch[1] : '';
+    this.openCalendar(anchor, selected, async (ymd) => {
+      const value = ymd ? ymd + timePart : null;
+      try {
+        await this.app.fileManager.processFrontMatter(file, (fm) => {
+          // 大文字小文字だけが違うキーが既にあれば、そのキーに書く（DeadLine と deadline を二重に作らない）
+          const lower = name.toLowerCase();
+          const existing = Object.keys(fm).find((k) => k.toLowerCase() === lower);
+          fm[existing || name] = value;
+        });
+        // 種類が未登録のプロパティなら、日付として登録する（次からノート側でも日付として扱われる）
+        try {
+          const mtm = this.app.metadataTypeManager;
+          if (value && mtm && !mtm.getAssignedWidget(name)) await mtm.setType(name, 'date');
+        } catch (e) {
+          /* 登録できなくても、値は書けている */
+        }
+      } catch (e) {
+        console.error('[todo-board] date write failed', file.path, e);
+        new Notice('日付を書き込めなかった。');
+      }
+    });
+  }
+
+  closeCalendar() {
+    if (this.calClose) this.calClose();
+  }
+
+  /** selected: 'YYYY-MM-DD' か ''。onPick(ymd | null) を1回だけ呼ぶ */
+  openCalendar(anchor, selected, onPick) {
+    this.closeCalendar();
+    const pad = (n) => String(n).padStart(2, '0');
+    const ymdOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const today = ymdOf(new Date());
+    const base = selected ? new Date(Number(selected.slice(0, 4)), Number(selected.slice(5, 7)) - 1, 1) : new Date();
+    let year = base.getFullYear();
+    let month = base.getMonth();
+
+    const pop = document.body.createDiv({ cls: 'tdb-cal' });
+    const close = () => {
+      document.removeEventListener('mousedown', onDown, true);
+      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', close);
+      pop.remove();
+      if (this.calClose === close) this.calClose = null;
+    };
+    const pick = (v) => {
+      close();
+      onPick(v);
+    };
+    const onDown = (ev) => {
+      if (!pop.contains(ev.target)) close();
+    };
+    const onKey = (ev) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        close();
+      }
+    };
+    this.calClose = close;
+
+    const draw = () => {
+      pop.empty();
+      const head = pop.createDiv({ cls: 'tdb-cal-head' });
+      const prev = head.createEl('button', { cls: 'tdb-icon-btn', attr: { 'aria-label': '前の月' } });
+      setIcon(prev, 'lucide-chevron-left');
+      head.createDiv({ cls: 'tdb-cal-title', text: `${year}年${month + 1}月` });
+      const next = head.createEl('button', { cls: 'tdb-icon-btn', attr: { 'aria-label': '次の月' } });
+      setIcon(next, 'lucide-chevron-right');
+      prev.addEventListener('click', () => {
+        month--;
+        if (month < 0) {
+          month = 11;
+          year--;
+        }
+        draw();
+      });
+      next.addEventListener('click', () => {
+        month++;
+        if (month > 11) {
+          month = 0;
+          year++;
+        }
+        draw();
+      });
+
+      const grid = pop.createDiv({ cls: 'tdb-cal-grid' });
+      ['日', '月', '火', '水', '木', '金', '土'].forEach((w, i) => {
+        const el = grid.createDiv({ cls: 'tdb-cal-dow', text: w });
+        if (i === 0) el.addClass('is-sun');
+        if (i === 6) el.addClass('is-sat');
+      });
+      const first = new Date(year, month, 1);
+      const start = new Date(year, month, 1 - first.getDay());
+      for (let i = 0; i < 42; i++) {
+        const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+        const v = ymdOf(d);
+        const cell = grid.createEl('button', { cls: 'tdb-cal-day', text: String(d.getDate()) });
+        if (d.getMonth() !== month) cell.addClass('is-other');
+        if (d.getDay() === 0) cell.addClass('is-sun');
+        if (d.getDay() === 6) cell.addClass('is-sat');
+        if (v === today) cell.addClass('is-today');
+        if (v === selected) cell.addClass('is-selected');
+        cell.addEventListener('click', () => pick(v));
+      }
+
+      const foot = pop.createDiv({ cls: 'tdb-cal-foot' });
+      const todayBtn = foot.createEl('button', { text: '今日' });
+      todayBtn.addEventListener('click', () => pick(today));
+      const clearBtn = foot.createEl('button', { text: '消す' });
+      clearBtn.addEventListener('click', () => pick(null));
+    };
+    draw();
+
+    // anchor のすぐ下（入らなければ上）に、画面からはみ出さないように置く
+    const r = anchor.getBoundingClientRect();
+    const pw = pop.offsetWidth;
+    const ph = pop.offsetHeight;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    let left = Math.min(Math.max(8, r.left), vw - pw - 8);
+    let top = r.bottom + 6;
+    if (top + ph > vh - 8) top = r.top - ph - 6;
+    if (top < 8) top = Math.max(8, vh - ph - 8);
+    pop.style.left = Math.round(left) + 'px';
+    pop.style.top = Math.round(top) + 'px';
+
+    window.setTimeout(() => {
+      if (this.calClose !== close) return;
+      document.addEventListener('mousedown', onDown, true);
+      document.addEventListener('keydown', onKey, true);
+      window.addEventListener('resize', close);
+    }, 0);
   }
 
   // ------------------------------------------------------------ selection
@@ -1218,6 +1440,35 @@ class TodoBoardView extends BasesView {
     const peek = { panel, titleEl, body, split, leaf, file: null, onDocDown: null };
 
     closeBtn.addEventListener('click', () => this.closePeek());
+
+    // パネル内のプロパティ欄：日付のプロパティをクリックしたら、同じ小さいカレンダーを出す
+    panel.addEventListener(
+      'mousedown',
+      (ev) => {
+        const t = ev.target;
+        if (ev.button !== 0 || !t || !t.closest) return;
+        const valueEl = t.closest('.metadata-property-value');
+        const prop = valueEl && valueEl.closest('.metadata-property');
+        if (!prop || !peek.file) return;
+        const keyInput = prop.querySelector('.metadata-property-key-input');
+        const cache = this.app.metadataCache.getFileCache(peek.file);
+        const fm = (cache && cache.frontmatter) || {};
+        const shown = (keyInput && keyInput.value) || prop.getAttribute('data-property-key') || '';
+        if (!shown) return;
+        // 画面の属性は小文字になっていることがある。ノートに実際にあるキーの綴りを使う
+        const key = Object.keys(fm).find((k) => k.toLowerCase() === shown.toLowerCase()) || shown;
+        const isDateInput = !!valueEl.querySelector('input[type="date"], input[type="datetime-local"]');
+        if (!isDateInput && !this.dateKind('note.' + key)) return;
+        if (t.closest('.metadata-property-key')) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        const inputEl = valueEl.querySelector('input');
+        let cur = fm[key] == null ? '' : fm[key];
+        if (!extractYmd(cur) && inputEl && extractYmd(inputEl.value)) cur = inputEl.value;
+        this.openDatePicker(valueEl, peek.file, key, cur);
+      },
+      true
+    );
     tabBtn.addEventListener('click', async () => {
       const f = peek.file;
       this.closePeek();
@@ -1251,7 +1502,7 @@ class TodoBoardView extends BasesView {
       if (!t || !t.closest) return;
       if (panel.contains(t)) return;
       if (t.closest('.tdb-card')) return;
-      if (t.closest('.menu, .suggestion-container, .modal-container, .prompt, .popover, .tooltip, .notice-container')) return;
+      if (t.closest('.menu, .suggestion-container, .modal-container, .prompt, .popover, .tooltip, .notice-container, .tdb-cal')) return;
       this.closePeek();
     };
     document.addEventListener('mousedown', peek.onDocDown, true);
@@ -1355,6 +1606,7 @@ class TodoBoardView extends BasesView {
   closePeek() {
     const peek = this.peek;
     if (!peek) return;
+    this.closeCalendar();
     this.peek = null;
     document.removeEventListener('mousedown', peek.onDocDown, true);
     for (const el of this.cardEls.values()) el.removeClass('is-peeked');
@@ -1434,8 +1686,9 @@ class TodoBoardView extends BasesView {
   }
 
   onunload() {
+    this.closeCalendar();
     if (this.peek) this.closePeek();
-    document.querySelectorAll('.tdb-lasso, .tdb-drag-ghost').forEach((e) => e.remove());
+    document.querySelectorAll('.tdb-lasso, .tdb-drag-ghost, .tdb-cal').forEach((e) => e.remove());
   }
 }
 
